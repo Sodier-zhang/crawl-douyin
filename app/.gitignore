@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 抖音登录态（核心机密，勿提交）
+douyin_state.json
+*.state.json
+
+# 错误与快照
+errors/
+snapshots/
+*.png
+*.jpg
+
+# 运行结果
+reply_modal_results.json
+recent_replies.json
+
+# venv / IDE
+.venv/
+.vscode/

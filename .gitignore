@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+
+# 抖音登录态（核心机密，勿提交）
+douyin_state.json
+*.state.json
+*.cookies
+*.auth
+*.token
+
+# 错误与快照
+errors/
+snapshots/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+
+# 运行结果与日志
+reply_modal_results.json
+recent_replies.json
+*.log
+server.log
+test_results.json
+
+# 依赖
+node_modules/
+package-lock.json
+.pnpm-lock.yaml
+venv/
+.venv/
+
+# IDE & 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+._*
+
+# Playwright
+.playwright-mcp/
+
+# 其他
+.turbo/
