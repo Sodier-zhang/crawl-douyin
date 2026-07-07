@@ -1,0 +1,10 @@
+[project]
+name = "crawl-douyin-master"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.139.0",
+    "playwright>=1.61.0",
+    "pydantic>=2.13.4",
+    "uvicorn>=0.50.2",
+]
