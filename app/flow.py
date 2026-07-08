@@ -347,23 +347,34 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
         raise RuntimeError('未找到"回复"按钮（选择器可能已变更）')
     await human_click(page, reply_btn, label="回复按钮")
 
+
     # 验证回复目标已建立（同时兼容独立页和 modal）：
     #   · 独立页：[id^="placeholder-"] 文本包含 "回复@"
-    #   · modal : 顶部 .comment-input-container .PPsJmqBy 文本为 "回复@xxx: ..."
+    #   · modal : 顶部 .comment-input-container 文本为 "回复@xxx: ..."
     await page.wait_for_function(
-        """() => {
-            const ph = document.querySelector('[id^="placeholder-"]');
-            if (ph && ph.textContent && ph.textContent.includes('回复@')) return true;
-            const tgt = document.querySelector('.comment-input-container .PPsJmqBy');
-            return !!(tgt && tgt.textContent && tgt.textContent.includes('回复@'));
-        }""",
+        r"""() => {
+    const ph = document.querySelector('[id^="placeholder-"]');
+    if (ph?.textContent?.includes('回复@')) return true;
+
+    const container = document.querySelector('.comment-input-container');
+    if (!container) return false;
+
+    const text = (container.textContent || '').replace(/\s+/g, ' ').trim();
+    return text.includes('回复@');
+    }""",
         timeout=config.OP_TIMEOUT,
     )
     # 优先读 modal 顶部提示；其次读 placeholder
     target_text = ""
     try:
-        target_text = await page.eval_on_selector(
-            config.SEL["modal_reply_target"], "el => el.textContent.trim()"
+        target_text = await page.evaluate(
+            r"""() => {
+                const container = document.querySelector('.comment-input-container');
+                if (!container) return '';
+                const text = (container.textContent || '').replace(/\s+/g, ' ').trim();
+                const idx = text.indexOf('回复@');
+                return idx >= 0 ? text.slice(idx) : '';
+            }"""
         )
     except Exception:
         try:
@@ -377,10 +388,12 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
     editor = await page.query_selector(config.SEL["editor"])
     if not editor:
         raise RuntimeError("未找到 Draft.js 编辑器")
+    print("回复评论编辑器已经找到")
     await editor.click()
     # 随机打字延迟，模拟真人节奏
     type_delay = random.randint(config.ANTI["type_delay_min"], config.ANTI["type_delay_max"])
     await page.keyboard.type(reply_text, delay=type_delay)
+    print("回复评论已经输入到编辑框中")
     print(f"[reply] 已输入: {reply_text!r} (delay={type_delay}ms)")
 
     send_btn = await page.wait_for_selector(
