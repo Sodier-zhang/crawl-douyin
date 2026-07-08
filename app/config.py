@@ -74,11 +74,11 @@ SEL = {
     "reply_btn":    ".LpRGQ4Gi",
     "editor":       ".public-DraftEditor-content",
     "placeholder":  '[id^="placeholder-"]',
-    "send_btn":     ".f5hSYimo.siaMKBB_",
+    "send_btn":     ".commentInput-right-ct",
     "login_panel":  '[id^="login-full-panel"]',
 
     # ── modal 专用 ───────────────────────────────────────────
-    "modal_reply_target":        '.comment-input-container .PPsJmqBy',
+    # "modal_reply_target": '.comment-input-container .PPsJmqBy',  # 旧版 DOM，已废弃
     "feed_comment_icon":         '[data-e2e="feed-comment-icon"]',
     "feed_active_video":         '[data-e2e="feed-active-video"]',
     "login_dialog_confirm":      ".trust-login-dialog-button-confirm",

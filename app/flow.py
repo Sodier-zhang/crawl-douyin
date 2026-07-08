@@ -30,7 +30,7 @@ async def take_snapshot(page, name: str, *, html: bool = True, screenshot: bool 
     try:
         if screenshot:
             p = config.SNAPSHOT_DIR / f"{name}.png"
-            await page.screenshot(path=str(p), full_page=False)
+            await page.screenshot(path=str(p), full_page=False, timeout=60_000)
             result["screenshot"] = str(p)
         if html:
             p = config.SNAPSHOT_DIR / f"{name}.html"
@@ -107,6 +107,52 @@ async def dismiss_guide_mask(page) -> bool:
     print("[mask] ⚠️ 通过 JS 强制隐藏 mask")
     return True
 
+# ---视频播放结束前2-5秒暂停视频-------------------------------------------
+async def pause_video_near_end(page, min_left: float = 2.0, max_left: float = 5.0, poll_ms: int = 300):
+    """在视频剩余 2~5 秒时自动暂停。"""
+    while True:
+        info = await page.evaluate(
+            """() => {
+                const v = document.querySelector('video');
+                if (!v) return null;
+                return {
+                    duration: Number(v.duration || 0),
+                    currentTime: Number(v.currentTime || 0),
+                    paused: !!v.paused,
+                    ended: !!v.ended,
+                };
+            }"""
+        )
+        if not info:
+            return False
+
+        duration = info["duration"]
+        current = info["currentTime"]
+        paused = info["paused"]
+        ended = info["ended"]
+
+        if paused or ended or duration <= 0:
+            return False
+
+        remain = duration - current
+        if min_left <= remain <= max_left:
+            await page.evaluate(
+                """() => {
+                    const v = document.querySelector('video');
+                    if (v) v.pause();
+                }"""
+            )
+            print(f"[video] 已在剩余 {remain:.2f}s 时暂停")
+            return True
+
+        if remain < min_left:
+            return False
+
+        await asyncio.sleep(poll_ms / 1000)
+
+
+
+
 
 # ── 打开评论容器 ─────────────────────────────────────────────────────────────
 
@@ -145,15 +191,37 @@ async def open_comment_section(page, *, video_id: str, warmup: bool = True) -> N
         await dismiss_guide_mask(page)
         await page.click(config.SEL["feed_comment_icon"], timeout=config.OP_TIMEOUT)
 
-    # 等待评论容器与评论项出现
+    # 等待评论区真正展开。
+    # 不能只盯着 comment-item：
+    #   1. 某些视频可能暂无评论
+    #   2. 抖音有时先渲染输入框，再异步挂评论列表
+    # 所以把“评论面板 / 输入框 / 评论项 / tooltip 锚点”都作为成功信号。
     try:
-        await page.wait_for_selector(
-            config.SEL["comment_main"], timeout=config.NAV_TIMEOUT, state="attached"
+        await page.wait_for_function(
+            """() => {
+                const hasMain = !!document.querySelector('.comment-mainContent');
+                const hasItems = document.querySelectorAll('[data-e2e="comment-item"]').length > 0;
+                const hasTooltip = document.querySelectorAll('[id^="tooltip_"]').length > 0;
+                const hasInput = !!document.querySelector('.comment-input-container');
+                const hasEditor = !!document.querySelector('.public-DraftEditor-content');
+                return hasMain || hasItems || hasTooltip || hasInput || hasEditor;
+            }""",
+            timeout=config.NAV_TIMEOUT,
         )
     except Exception:
-        print("[page] .comment-mainContent 未出现，直接等待评论项...")
-    await page.wait_for_selector(config.SEL["comment_item"], timeout=config.NAV_TIMEOUT)
-    print("[page] ✅ 评论区已加载")
+        await take_snapshot(page, f"open_comment_timeout_{video_id}")
+        raise
+
+    counts = await page.evaluate(
+        """() => ({
+            commentMain: document.querySelectorAll('.comment-mainContent').length,
+            commentItems: document.querySelectorAll('[data-e2e="comment-item"]').length,
+            tooltipItems: document.querySelectorAll('[id^="tooltip_"]').length,
+            inputBox: document.querySelectorAll('.comment-input-container').length,
+            editor: document.querySelectorAll('.public-DraftEditor-content').length,
+        })"""
+    )
+    print(f"[page] ✅ 评论区已加载 {counts}")
 
     # warmup：进入后挂机一段随机时间，模拟"先看视频再评论"（可用参数关闭）
     if warmup:
@@ -215,32 +283,74 @@ async def find_comment(page, comment_id: str):
     """在评论列表中定位指定 ID 的评论，找不到则滚动加载。"""
     anchor_sel = f"#tooltip_{comment_id}"
     seen_count = 0
+
+    # /scrape 或上一次回复可能已经把评论列表滚到了中下部。
+    # 若目标评论本来就在前几条，此时只继续向下滚会永远错过它。
+    # 所以每次精确找评论前，先回到评论区顶部。
+    await page.evaluate(
+        """() => {
+            const c = document.querySelector('.comment-mainContent');
+            if (c) c.scrollTop = 0;
+            else window.scrollTo(0, 0);
+        }"""
+    )
+    await asyncio.sleep(1.0)
+
     for i in range(config.MAX_SCROLLS):
-        anchor = await page.query_selector(anchor_sel)
-        if anchor:
-            item = await anchor.evaluate_handle(
-                """el => {
-                    let cur = el;
-                    while (cur && cur !== document.body) {
-                        if (cur.getAttribute('data-e2e') === 'comment-item') return cur;
-                        cur = cur.parentElement;
-                    }
-                    return null;
-                }"""
-            )
-            el = item.as_element()
-            if el:
-                print(f"[find] 找到评论 {comment_id}（滚动 {i} 次）")
-                return el
+        item = await page.evaluate_handle(
+            """(commentId) => {
+                const anchor = document.getElementById(`tooltip_${commentId}`);
+                if (!anchor) return null;
+
+                const hasReplyControl = (root) => {
+                    if (!root) return false;
+                    if (root.querySelector('.LpRGQ4Gi')) return true;
+                    const exactReply = Array.from(root.querySelectorAll('span, div')).find((el) => {
+                        const txt = (el.textContent || '').trim();
+                        return txt === '回复';
+                    });
+                    if (!exactReply) return false;
+                    return !!exactReply.closest('[tabindex], button, [role="button"]');
+                };
+
+                const candidates = [
+                    anchor.closest('[data-e2e="comment-item"]'),
+                    anchor.closest('.Eh0a5CD4'),
+                    anchor.parentElement,
+                    anchor.parentElement?.parentElement,
+                    anchor.parentElement?.parentElement?.parentElement,
+                    anchor.parentElement?.parentElement?.parentElement?.parentElement,
+                ].filter(Boolean);
+
+                for (const el of candidates) {
+                    if (hasReplyControl(el)) return el;
+                }
+
+                return anchor.closest('[data-e2e="comment-item"]') || anchor.closest('.Eh0a5CD4') || null;
+            }""",
+            comment_id,
+        )
+        el = item.as_element()
+        if el:
+            print(f"[find] 找到评论 {comment_id}（滚动 {i} 次）")
+            return el
 
         # 实时统计当前页面见过多少条评论（用于诊断是数据问题还是选择器问题）
-        seen = await page.evaluate(
-            """() => {
-                return document.querySelectorAll('[id^="tooltip_"]').length;
-            }"""
+        seen_info = await page.evaluate(
+            """(commentId) => {
+                const ids = Array.from(document.querySelectorAll('[id^="tooltip_"]'))
+                    .map((el) => (el.id || '').replace('tooltip_', '').trim())
+                    .filter(Boolean);
+                return {
+                    count: ids.length,
+                    hasTarget: ids.includes(commentId),
+                };
+            }""",
+            comment_id,
         )
-        seen_count = seen
-        print(f"[find] 第 {i+1} 次滚动（页面当前 {seen} 条）...")
+        seen_count = seen_info["count"]
+        marker = "，已看到目标ID但未定位到容器" if seen_info["hasTarget"] else ""
+        print(f"[find] 第 {i+1} 次滚动（页面当前 {seen_count} 条{marker}）...")
         await page.evaluate(
             """() => {
                 const c = document.querySelector('.comment-mainContent');
@@ -266,26 +376,51 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
 
     reply_btn = await comment_item.query_selector(config.SEL["reply_btn"])
     if not reply_btn:
+        reply_btn = await comment_item.evaluate_handle(
+            """(root) => {
+                const nodes = Array.from(root.querySelectorAll('span, div'));
+                for (const node of nodes) {
+                    const txt = (node.textContent || '').trim();
+                    if (txt !== '回复') continue;
+                    const clickable = node.closest('[tabindex], button, [role="button"]');
+                    if (clickable) return clickable;
+                }
+                return null;
+            }"""
+        )
+        reply_btn = reply_btn.as_element()
+    if not reply_btn:
         raise RuntimeError('未找到"回复"按钮（选择器可能已变更）')
     await human_click(page, reply_btn, label="回复按钮")
 
-    # 验证回复目标已建立（同时兼容独立页和 modal）：
-    #   · 独立页：[id^="placeholder-"] 文本包含 "回复@"
-    #   · modal : 顶部 .comment-input-container .PPsJmqBy 文本为 "回复@xxx: ..."
+
+# 验证回复目标已建立（同时兼容独立页和 modal）：
+#   · 独立页：placeholder 文本包含 "回复@"
+#   · modal：.comment-input-container 区域内出现 "回复@"
     await page.wait_for_function(
-        """() => {
-            const ph = document.querySelector('[id^="placeholder-"]');
-            if (ph && ph.textContent && ph.textContent.includes('回复@')) return true;
-            const tgt = document.querySelector('.comment-input-container .PPsJmqBy');
-            return !!(tgt && tgt.textContent && tgt.textContent.includes('回复@'));
-        }""",
+        r"""() => {
+    const ph = document.querySelector('[id^="placeholder-"]');
+    if (ph?.textContent?.includes('回复@')) return true;
+
+    const container = document.querySelector('.comment-input-container');
+    if (!container) return false;
+
+    const text = (container.textContent || '').replace(/\s+/g, ' ').trim();
+    return text.includes('回复@');
+    }""",
         timeout=config.OP_TIMEOUT,
     )
     # 优先读 modal 顶部提示；其次读 placeholder
     target_text = ""
     try:
-        target_text = await page.eval_on_selector(
-            config.SEL["modal_reply_target"], "el => el.textContent.trim()"
+        target_text = await page.evaluate(
+            r"""() => {
+                const container = document.querySelector('.comment-input-container');
+                if (!container) return '';
+                const text = (container.textContent || '').replace(/\s+/g, ' ').trim();
+                const idx = text.indexOf('回复@');
+                return idx >= 0 ? text.slice(idx) : '';
+            }"""
         )
     except Exception:
         try:
@@ -299,15 +434,42 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
     editor = await page.query_selector(config.SEL["editor"])
     if not editor:
         raise RuntimeError("未找到 Draft.js 编辑器")
+    print("回复评论编辑器已经找到")
     await editor.click()
     # 随机打字延迟，模拟真人节奏
     type_delay = random.randint(config.ANTI["type_delay_min"], config.ANTI["type_delay_max"])
     await page.keyboard.type(reply_text, delay=type_delay)
+    print("回复评论已经输入到编辑框中")
     print(f"[reply] 已输入: {reply_text!r} (delay={type_delay}ms)")
 
-    send_btn = await page.wait_for_selector(
+    # send_btn = await page.wait_for_selector(
+    #     config.SEL["send_btn"], state="visible", timeout=config.OP_TIMEOUT
+    # )
+    # await asyncio.sleep(random.uniform(0.4, 1.2))
+    # await send_btn.click()
+    # print("[reply] 已点击发送按钮）
+
+    send_root = await page.wait_for_selector(
         config.SEL["send_btn"], state="visible", timeout=config.OP_TIMEOUT
     )
+
+    send_btn_handle = await send_root.evaluate_handle(
+        """(root) => {
+            const spans = Array.from(root.querySelectorAll('span')).filter((el) => {
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return rect.width > 0 &&
+                    rect.height > 0 &&
+                    style.display !== 'none' &&
+                    style.visibility !== 'hidden';
+            });
+            return spans.length ? spans[spans.length - 1] : null;
+        }"""
+    )
+    send_btn = send_btn_handle.as_element()
+    if not send_btn:
+        raise RuntimeError("未找到发送按钮（右侧按钮区内没有可点击的最后一个 span）")
+
     await asyncio.sleep(random.uniform(0.4, 1.2))
     await send_btn.click()
     print("[reply] 已点击发送按钮")
@@ -369,6 +531,8 @@ async def reply_to_comment(
     if state.current_video != video_id:
         await open_comment_section(state.page, video_id=video_id, warmup=warmup)
         state.current_video = video_id
+
+    await pause_video_near_end(state.page)  # 等待视频结束
 
     comment_item = await find_comment(state.page, comment_id)
     await do_reply(state.page, comment_item, text)

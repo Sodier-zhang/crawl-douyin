@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
     log.info(f"启动浏览器 headless={headless}, state_file={config.STATE_FILE}")
     await state.start(headless=headless)
     # 复用现有 storage_state（若有）
-    await state.new_context()
+    await state.ensure_page()
     log.info("浏览器就绪，server 启动")
     yield
     log.info("关闭浏览器...")
@@ -183,6 +183,7 @@ async def reply_endpoint(req: ReplyRequest):
     # 序列化所有请求（用锁防止并发触发风控）
     async with state.lock:
         try:
+            await state.ensure_page()
             # warmup 优先级：请求体 > 服务启动参数
             warmup = req.warmup if req.warmup is not None else getattr(app.state, "warmup", True)
             result = await reply_to_comment(
@@ -231,6 +232,7 @@ async def scrape_endpoint(req: ScrapeRequest):
     """切换到指定视频并返回可见评论 ID 列表（用于先看有什么可回复的）。"""
     async with state.lock:
         try:
+            await state.ensure_page()
             if state.current_video != req.video_id:
                 warmup = req.warmup if req.warmup is not None else getattr(app.state, "warmup", True)
                 await open_comment_section(state.page, video_id=req.video_id, warmup=warmup)
@@ -253,6 +255,7 @@ async def scrape_endpoint(req: ScrapeRequest):
 )
 async def status():
     async with state.lock:
+        await state.ensure_page()
         return {
             "ok": True,
             "current_video": state.current_video,
@@ -313,55 +316,56 @@ async def login_status_endpoint():
       login_message: 上次登录流程的提示信息
       page_url: 当前页面 URL
     """
-    if state.ctx is None:
+    if state.ctx is None and state.browser is None:
         return {
             "logged_in": False,
             "reason": "浏览器未初始化",
             "login_in_progress": _login_state["in_progress"],
             "login_message": _login_state["message"],
         }
-
-    all_cookies = await state.ctx.cookies("https://www.douyin.com")
-    now = datetime.now().timestamp()
-    cookie_map = {
-        c["name"]: {
-            "value": c["value"][:12] + "…" if len(c.get("value", "")) > 12 else c.get("value", ""),
-            "expired": c.get("expires", -1) not in (-1, 0) and c.get("expires", 0) < now,
+    async with state.lock:
+        await state.ensure_page()
+        all_cookies = await state.ctx.cookies("https://www.douyin.com")
+        now = datetime.now().timestamp()
+        cookie_map = {
+            c["name"]: {
+                "value": c["value"][:12] + "…" if len(c.get("value", "")) > 12 else c.get("value", ""),
+                "expired": c.get("expires", -1) not in (-1, 0) and c.get("expires", 0) < now,
+            }
+            for c in all_cookies if c["name"] in SESSION_COOKIES
         }
-        for c in all_cookies if c["name"] in SESSION_COOKIES
-    }
-    found = set(cookie_map.keys())
-    expired = {k for k, v in cookie_map.items() if v["expired"]}
-    valid = found - expired
-    login_panel_visible = False
-    if state.page:
-        el = await state.page.query_selector(config.SEL["login_panel"])
-        login_panel_visible = el is not None
+        found = set(cookie_map.keys())
+        expired = {k for k, v in cookie_map.items() if v["expired"]}
+        valid = found - expired
+        login_panel_visible = False
+        if state.page:
+            el = await state.page.query_selector(config.SEL["login_panel"])
+            login_panel_visible = el is not None
 
-    logged_in = (valid == SESSION_COOKIES) and not login_panel_visible
-    reason = None
-    missing = SESSION_COOKIES - found
-    if missing:
-        reason = f"缺少 cookie: {missing}"
-    elif expired:
-        reason = f"cookie 过期: {expired}"
-    elif login_panel_visible:
-        reason = "页面检测到登录弹窗"
+        logged_in = (valid == SESSION_COOKIES) and not login_panel_visible
+        reason = None
+        missing = SESSION_COOKIES - found
+        if missing:
+            reason = f"缺少 cookie: {missing}"
+        elif expired:
+            reason = f"cookie 过期: {expired}"
+        elif login_panel_visible:
+            reason = "页面检测到登录弹窗"
 
-    return {
-        "logged_in":           logged_in,
-        "reason":              reason,
-        "cookies":             cookie_map,
-        "missing_cookies":     list(missing),
-        "expired_cookies":     list(expired),
-        "login_panel_visible": login_panel_visible,
-        "login_in_progress":   _login_state["in_progress"],
-        "login_result":        _login_state["result"],
-        "login_message":       _login_state["message"],
-        "login_started_at":    _login_state["started_at"],
-        "login_finished_at":   _login_state["finished_at"],
-        "page_url":            state.page.url if state.page else None,
-    }
+        return {
+            "logged_in":           logged_in,
+            "reason":              reason,
+            "cookies":             cookie_map,
+            "missing_cookies":     list(missing),
+            "expired_cookies":     list(expired),
+            "login_panel_visible": login_panel_visible,
+            "login_in_progress":   _login_state["in_progress"],
+            "login_result":        _login_state["result"],
+            "login_message":       _login_state["message"],
+            "login_started_at":    _login_state["started_at"],
+            "login_finished_at":   _login_state["finished_at"],
+            "page_url":            state.page.url if state.page else None,
+        }
 
 
 # ── /login：触发登录 ─────────────────────────────────────────────────────────

@@ -29,8 +29,10 @@ class BrowserState:
     # 当前已打开的视频 ID（独立页缓存用，切视频才重新导航）
     current_video: str | None = None
     session_replies: int = 0  # 本会话已回复条数（防风控 session_max）
+    headless: bool = False
 
     async def start(self, headless: bool = False) -> None:
+        self.headless = headless
         if self.pw is not None:
             log.warning("browser already started")
             return
@@ -38,6 +40,13 @@ class BrowserState:
         self.browser = await self.pw.chromium.launch(headless=headless, args=["--no-sandbox"])
 
     async def new_context(self) -> BrowserContext:
+        if self.browser is None or not self.browser.is_connected():
+            if self.pw is None:
+                self.pw = await async_playwright().start()
+            self.browser = await self.pw.chromium.launch(
+                headless=self.headless,
+                args=["--no-sandbox"],
+            )
         if not self.ctx:
             storage_state = str(config.STATE_FILE) if config.STATE_FILE.exists() else None
             kw = {"viewport": {"width": 1440, "height": 900}}
@@ -46,6 +55,28 @@ class BrowserState:
             self.ctx = await self.browser.new_context(**kw)
             self.page = await self.ctx.new_page()
         return self.ctx
+
+    async def ensure_page(self) -> Page:
+        """确保当前有可用 Page；若已被关闭则自动重建。"""
+        browser_closed = self.browser is None or not self.browser.is_connected()
+        page_closed = self.page is None or self.page.is_closed()
+        if not browser_closed and not page_closed and self.ctx is not None:
+            return self.page
+
+        if page_closed or browser_closed:
+            log.warning("检测到 page/context/browser 已关闭，正在重建浏览器上下文")
+
+        if self.ctx is not None:
+            try:
+                await self.ctx.close()
+            except Exception:
+                pass
+        self.ctx = None
+        self.page = None
+        self.current_video = None
+
+        await self.new_context()
+        return self.page
 
     async def stop(self) -> None:
         """关闭浏览器并保存 cookie。"""
