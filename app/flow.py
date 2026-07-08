@@ -107,6 +107,52 @@ async def dismiss_guide_mask(page) -> bool:
     print("[mask] ⚠️ 通过 JS 强制隐藏 mask")
     return True
 
+# ---视频播放结束前2-5秒暂停视频-------------------------------------------
+async def pause_video_near_end(page, min_left: float = 2.0, max_left: float = 5.0, poll_ms: int = 300):
+    """在视频剩余 2~5 秒时自动暂停。"""
+    while True:
+        info = await page.evaluate(
+            """() => {
+                const v = document.querySelector('video');
+                if (!v) return null;
+                return {
+                    duration: Number(v.duration || 0),
+                    currentTime: Number(v.currentTime || 0),
+                    paused: !!v.paused,
+                    ended: !!v.ended,
+                };
+            }"""
+        )
+        if not info:
+            return False
+
+        duration = info["duration"]
+        current = info["currentTime"]
+        paused = info["paused"]
+        ended = info["ended"]
+
+        if paused or ended or duration <= 0:
+            return False
+
+        remain = duration - current
+        if min_left <= remain <= max_left:
+            await page.evaluate(
+                """() => {
+                    const v = document.querySelector('video');
+                    if (v) v.pause();
+                }"""
+            )
+            print(f"[video] 已在剩余 {remain:.2f}s 时暂停")
+            return True
+
+        if remain < min_left:
+            return False
+
+        await asyncio.sleep(poll_ms / 1000)
+
+
+
+
 
 # ── 打开评论容器 ─────────────────────────────────────────────────────────────
 
@@ -485,6 +531,8 @@ async def reply_to_comment(
     if state.current_video != video_id:
         await open_comment_section(state.page, video_id=video_id, warmup=warmup)
         state.current_video = video_id
+
+    await pause_video_near_end(state.page)  # 等待视频结束
 
     comment_item = await find_comment(state.page, comment_id)
     await do_reply(state.page, comment_item, text)
