@@ -74,7 +74,7 @@ SEL = {
     "reply_btn":    ".LpRGQ4Gi",
     "editor":       ".public-DraftEditor-content",
     "placeholder":  '[id^="placeholder-"]',
-    "send_btn":     ".f5hSYimo.siaMKBB_",
+    "send_btn":     ".commentInput-right-ct",
     "login_panel":  '[id^="login-full-panel"]',
 
     # ── modal 专用 ───────────────────────────────────────────

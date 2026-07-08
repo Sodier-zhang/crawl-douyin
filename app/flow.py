@@ -348,9 +348,9 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
     await human_click(page, reply_btn, label="回复按钮")
 
 
-    # 验证回复目标已建立（同时兼容独立页和 modal）：
-    #   · 独立页：[id^="placeholder-"] 文本包含 "回复@"
-    #   · modal : 顶部 .comment-input-container 文本为 "回复@xxx: ..."
+# 验证回复目标已建立（同时兼容独立页和 modal）：
+#   · 独立页：placeholder 文本包含 "回复@"
+#   · modal：.comment-input-container 区域内出现 "回复@"
     await page.wait_for_function(
         r"""() => {
     const ph = document.querySelector('[id^="placeholder-"]');
@@ -396,9 +396,34 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
     print("回复评论已经输入到编辑框中")
     print(f"[reply] 已输入: {reply_text!r} (delay={type_delay}ms)")
 
-    send_btn = await page.wait_for_selector(
+    # send_btn = await page.wait_for_selector(
+    #     config.SEL["send_btn"], state="visible", timeout=config.OP_TIMEOUT
+    # )
+    # await asyncio.sleep(random.uniform(0.4, 1.2))
+    # await send_btn.click()
+    # print("[reply] 已点击发送按钮）
+
+    send_root = await page.wait_for_selector(
         config.SEL["send_btn"], state="visible", timeout=config.OP_TIMEOUT
     )
+
+    send_btn_handle = await send_root.evaluate_handle(
+        """(root) => {
+            const spans = Array.from(root.querySelectorAll('span')).filter((el) => {
+                const rect = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                return rect.width > 0 &&
+                    rect.height > 0 &&
+                    style.display !== 'none' &&
+                    style.visibility !== 'hidden';
+            });
+            return spans.length ? spans[spans.length - 1] : null;
+        }"""
+    )
+    send_btn = send_btn_handle.as_element()
+    if not send_btn:
+        raise RuntimeError("未找到发送按钮（右侧按钮区内没有可点击的最后一个 span）")
+
     await asyncio.sleep(random.uniform(0.4, 1.2))
     await send_btn.click()
     print("[reply] 已点击发送按钮")
