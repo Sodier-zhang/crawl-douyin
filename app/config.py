@@ -2,11 +2,13 @@
 
 所有路径都基于 app/ 目录解析，方便复制整个 app 文件夹到其他工程即可复现。
 默认目录布局：
-    app/                # 本包
-    douyin_state.json   # 登录态（项目根，与 app 同级）
-    snapshots/          # 调试快照（失败/出错时自动保存）
-    errors/             # 错误报告（同上）
-    recent_replies.json # 已回复过的 cid 历史（防同一评论重复刷）
+    app/                    # 本包
+    app/user_state/            # 多用户登录态目录
+    app/user_state/users.json  # 用户索引/元信息
+    app/user_state/<user_id>.json  # 每个用户各自的 storage_state
+    snapshots/              # 调试快照（失败/出错时自动保存）
+    errors/                 # 错误报告（同上）
+    recent_replies.json     # 已回复过的 cid 历史（防同一评论重复刷）
 """
 
 from pathlib import Path
@@ -17,7 +19,15 @@ from pathlib import Path
 APP_DIR   = Path(__file__).parent
 ROOT_DIR  = APP_DIR.parent
 
-STATE_FILE     = ROOT_DIR / "douyin_state.json"     # 抖音登录态
+USER_STATE_DIR  = APP_DIR / "user_state"    # 多用户登录态目录
+USER_INDEX_FILE = USER_STATE_DIR / "users.json"  # 用户索引/元信息
+DEFAULT_USER_ID = "default"
+
+
+def get_user_state_file(user_id: str) -> Path:
+    """返回某个用户 ID 对应的 storage_state 文件路径。"""
+    return USER_STATE_DIR / f"{user_id}.json"
+
 SNAPSHOT_DIR   = ROOT_DIR / "snapshots"             # DOM/截图快照
 ERROR_DIR      = ROOT_DIR / "errors"                # 错误报告
 RECENT_FILE    = ROOT_DIR / "recent_replies.json"   # 已回复 cid 记录

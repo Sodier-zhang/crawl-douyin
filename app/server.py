@@ -71,7 +71,10 @@ async def lifespan(app: FastAPI):
     # 不再强制要求 douyin_state.json 存在 —— 允许首次启动后通过 HTTP /login 进行登录。
     # 这样可以在已运行的服务里触发登录，而不必重启。
     headless = getattr(app.state, "headless", False)
-    log.info(f"启动浏览器 headless={headless}, state_file={config.STATE_FILE}")
+    user_id = getattr(app.state, "user_id", config.DEFAULT_USER_ID)
+    state.user_id = user_id
+    state_file = config.get_user_state_file(user_id)
+    log.info(f"启动浏览器 headless={headless}, state_file={state_file}")
     await state.start(headless=headless)
     # 复用现有 storage_state（若有）
     await state.ensure_page()
@@ -377,6 +380,10 @@ async def login_status_endpoint():
 
 class LoginRequest(BaseModel):
     """登录请求。"""
+    user_id: str = Field(
+        default=config.DEFAULT_USER_ID,
+        description="登录态保存使用的用户 ID；对应 app/user_state/<user_id>.json",
+    )
     timeout_seconds: int = Field(
         default=300,
         ge=30,
@@ -415,7 +422,13 @@ async def login_endpoint(req: LoginRequest):
         }
 
     # 启动后台登录任务
-    asyncio.create_task(_run_login(req.timeout_seconds, force_new_account=req.force_new_account))
+    asyncio.create_task(
+        _run_login(
+            req.timeout_seconds,
+            user_id=req.user_id,
+            force_new_account=req.force_new_account,
+        )
+    )
     return {
         "ok": True,
         "msg": (
@@ -423,12 +436,17 @@ async def login_endpoint(req: LoginRequest):
             if req.force_new_account else
             "登录已启动，请在弹出的浏览器窗口扫码/登录。进度可通过 GET /login_status 查看"
         ),
+        "user_id": req.user_id,
         "force_new_account": req.force_new_account,
         "timeout_seconds": req.timeout_seconds,
     }
 
 
-async def _run_login(timeout_seconds: int, force_new_account: bool = False) -> None:
+async def _run_login(
+    timeout_seconds: int,
+    user_id: str = config.DEFAULT_USER_ID,
+    force_new_account: bool = False,
+) -> None:
     """后台登录任务。不阻塞 server 主循环，但会占用 state.lock 防止与其他操作冲突。
 
     force_new_account=True 时：
@@ -444,11 +462,15 @@ async def _run_login(timeout_seconds: int, force_new_account: bool = False) -> N
         "started_at": datetime.now().isoformat(),
         "finished_at": None,
         "result": None,
-        "message": "登录流程已启动",
+        "message": f"登录流程已启动，目标用户: {user_id}",
     })
-    log.info(f"[login] HTTP /login 触发，启动登录流程，force_new_account={force_new_account}")
+    log.info(
+        f"[login] HTTP /login 触发，启动登录流程，user_id={user_id}, "
+        f"force_new_account={force_new_account}"
+    )
 
     async with state.lock:
+        state.user_id = user_id
         # 临时开一个非无头的独立浏览器（避免和 server 的 headless 上下文混淆）
         pw = await async_playwright().start()
         browser = None
@@ -456,14 +478,15 @@ async def _run_login(timeout_seconds: int, force_new_account: bool = False) -> N
             # ── 换号模式预处理 ────────────────────────────────────
             if force_new_account:
                 # 1. 删旧 state.json
-                if config.STATE_FILE.exists():
-                    backup_path = config.STATE_FILE.with_suffix(".bak.json")
+                state_file = config.get_user_state_file(user_id)
+                if state_file.exists():
+                    backup_path = state_file.with_suffix(".bak.json")
                     try:
-                        config.STATE_FILE.rename(backup_path)
+                        state_file.rename(backup_path)
                         msg_bak = f"（原文件已备份为 {backup_path.name}）"
                     except Exception:
                         try:
-                            config.STATE_FILE.unlink()
+                            state_file.unlink()
                         except Exception:
                             pass
                         msg_bak = "（原文件已删除）"
@@ -486,8 +509,9 @@ async def _run_login(timeout_seconds: int, force_new_account: bool = False) -> N
             browser = await pw.chromium.launch(headless=False, args=["--no-sandbox"])
             # 默认复用现有 state.json（如果有），让人无须重新扫码；换号模式则不加 storage_state
             kw = {"viewport": {"width": 1440, "height": 900}}
-            if not force_new_account and config.STATE_FILE.exists():
-                kw["storage_state"] = str(config.STATE_FILE)
+            state_file = config.get_user_state_file(user_id)
+            if not force_new_account and state_file.exists():
+                kw["storage_state"] = str(state_file)
             ctx = await browser.new_context(**kw)
             page = await ctx.new_page()
             await page.goto("https://www.douyin.com", wait_until="domcontentloaded")
@@ -509,8 +533,9 @@ async def _run_login(timeout_seconds: int, force_new_account: bool = False) -> N
                 await asyncio.sleep(2)
 
             if logged:
-                config.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-                await ctx.storage_state(path=str(config.STATE_FILE))
+                state_file = config.get_user_state_file(user_id)
+                state_file.parent.mkdir(parents=True, exist_ok=True)
+                await ctx.storage_state(path=str(state_file))
                 # 换号模式：服务侧的 context 必须用新登录态重建，
                 # 否则下一次 /reply 仍走已被关闭的旧 context（持有旧账号 cookie）
                 if force_new_account:
@@ -523,13 +548,13 @@ async def _run_login(timeout_seconds: int, force_new_account: bool = False) -> N
                     "finished_at": datetime.now().isoformat(),
                     "result": "success",
                     "message": (
-                        f"登录成功(换号模式)，session 已保存到 {config.STATE_FILE}，"
+                        f"登录成功(换号模式)，session 已保存到 {state_file}，"
                         f"服务上下文已重建"
                         if force_new_account else
-                        f"登录成功，session 已保存到 {config.STATE_FILE}"
+                        f"登录成功，session 已保存到 {state_file}"
                     ),
                 })
-                log.info(f"[login] ✅ 登录成功，session 已保存到 {config.STATE_FILE}")
+                log.info(f"[login] ✅ 登录成功，session 已保存到 {state_file}")
             else:
                 _login_state.update({
                     "in_progress": False,
@@ -578,12 +603,13 @@ async def login_cancel_endpoint():
 
 # ── 登录模式：手动扫码生成 douyin_state.json ─────────────────────────────────
 
-async def login_mode():
+async def login_mode(user_id: str = config.DEFAULT_USER_ID):
     from playwright.async_api import async_playwright
 
     log.info("=== 登录模式 ===")
-    log.info(f"Session 将保存到: {config.STATE_FILE}")
-    config.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    state_file = config.get_user_state_file(user_id)
+    log.info(f"Session 将保存到: {state_file}")
+    state_file.parent.mkdir(parents=True, exist_ok=True)
 
     pw = await async_playwright().start()
     browser = await pw.chromium.launch(headless=False, args=["--no-sandbox"])
@@ -612,8 +638,9 @@ async def login_mode():
         await pw.stop()
         return
 
-    await ctx.storage_state(path=str(config.STATE_FILE))
-    log.info(f"Session 已保存到 {config.STATE_FILE}")
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    await ctx.storage_state(path=str(state_file))
+    log.info(f"Session 已保存到 {state_file}")
     await browser.close()
     await pw.stop()
     print(f"\n✅ 登录完成。现在可以: python -m app.server")
@@ -624,6 +651,11 @@ async def login_mode():
 def main():
     parser = argparse.ArgumentParser(description="抖音自动评论监听服务")
     parser.add_argument("--login", action="store_true", help="首次登录模式（生成 douyin_state.json）")
+    parser.add_argument(
+        "--user-id",
+        default=config.DEFAULT_USER_ID,
+        help="登录态文件对应的用户 ID（保存为 app/user_state/<user_id>.json）",
+    )
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8899)
     parser.add_argument("--headless", action="store_true", help="无头浏览器（不弹出窗口）")
@@ -634,9 +666,10 @@ def main():
     args = parser.parse_args()
 
     if args.login:
-        asyncio.run(login_mode())
+        asyncio.run(login_mode(args.user_id))
     else:
         # 把配置传给 lifespan
+        app.state.user_id = args.user_id
         app.state.headless = args.headless
         app.state.warmup = not args.no_warmup
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")

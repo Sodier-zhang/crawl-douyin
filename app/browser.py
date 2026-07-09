@@ -30,6 +30,7 @@ class BrowserState:
     current_video: str | None = None
     session_replies: int = 0  # 本会话已回复条数（防风控 session_max）
     headless: bool = False
+    user_id: str = config.DEFAULT_USER_ID
 
     async def start(self, headless: bool = False) -> None:
         self.headless = headless
@@ -48,7 +49,8 @@ class BrowserState:
                 args=["--no-sandbox"],
             )
         if not self.ctx:
-            storage_state = str(config.STATE_FILE) if config.STATE_FILE.exists() else None
+            state_file = config.get_user_state_file(self.user_id)
+            storage_state = str(state_file) if state_file.exists() else None
             kw = {"viewport": {"width": 1440, "height": 900}}
             if storage_state:
                 kw["storage_state"] = storage_state
@@ -82,8 +84,8 @@ class BrowserState:
         """关闭浏览器并保存 cookie。"""
         if self.ctx:
             try:
-                if config.STATE_FILE:
-                    await self.ctx.storage_state(path=str(config.STATE_FILE))
+                state_file = config.get_user_state_file(self.user_id)
+                await self.ctx.storage_state(path=str(state_file))
             except Exception as e:
                 log.warning(f"保存 storage_state 失败: {e}")
             try:
