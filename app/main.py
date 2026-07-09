@@ -22,6 +22,7 @@ app = FastAPI(
         {"name": "评论操作", "description": "针对视频评论的回复与抓取"},
         {"name": "状态与诊断", "description": "服务运行状态与历史记录"},
         {"name": "登录管理", "description": "触发、查询、取消手动登录/换号"},
+        {"name": "抖音用户管理", "description": "查看本地用户列表、查看单个用户、切换当前活跃用户"},
     ],
     lifespan=lifespan,
 )
