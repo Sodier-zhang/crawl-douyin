@@ -1,16 +1,14 @@
-"""app.browser — 浏览器会话生命周期管理。
-
-提供单例 Browser/Context/Page，所有评论操作共用，避免反复启动 Chromium。
-"""
+"""app.core.browser — 浏览器会话生命周期管理。"""
 
 import asyncio
 import logging
+
 from playwright.async_api import (
-    async_playwright,
     Browser,
     BrowserContext,
     Page,
     Playwright,
+    async_playwright,
 )
 
 from . import config
@@ -26,9 +24,8 @@ class BrowserState:
     ctx: BrowserContext | None = None
     page: Page | None = None
     lock: asyncio.Lock = asyncio.Lock()
-    # 当前已打开的视频 ID（独立页缓存用，切视频才重新导航）
     current_video: str | None = None
-    session_replies: int = 0  # 本会话已回复条数（防风控 session_max）
+    session_replies: int = 0
     headless: bool = False
     user_id: str = config.DEFAULT_USER_ID
 
@@ -59,7 +56,6 @@ class BrowserState:
         return self.ctx
 
     async def ensure_page(self) -> Page:
-        """确保当前有可用 Page；若已被关闭则自动重建。"""
         browser_closed = self.browser is None or not self.browser.is_connected()
         page_closed = self.page is None or self.page.is_closed()
         if not browser_closed and not page_closed and self.ctx is not None:
@@ -81,7 +77,6 @@ class BrowserState:
         return self.page
 
     async def stop(self) -> None:
-        """关闭浏览器并保存 cookie。"""
         if self.ctx:
             try:
                 state_file = config.get_user_state_file(self.user_id)
@@ -107,5 +102,4 @@ class BrowserState:
         self.session_replies = 0
 
 
-# 全局单例
 state = BrowserState()

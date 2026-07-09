@@ -8,13 +8,13 @@ import asyncio
 import time
 from pathlib import Path
 
-from . import config
+from .core import config
 from .antirisk import (
     SecondVerifyError,
     detect_second_verify,
     human_click,
 )
-from .browser import state
+from .core.browser import state
 
 
 # ── 快照工具 ─────────────────────────────────────────────────────────────────
