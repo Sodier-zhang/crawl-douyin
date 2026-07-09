@@ -1,7 +1,6 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 *.pyd
 .Python
 *.so
@@ -9,15 +8,24 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# 抖音登录态（核心机密，勿提交）
+# 虚拟环境
+venv/
+.venv/
+
+# 抖音登录态与认证信息（核心机密，勿提交）
 douyin_state.json
+app/user_state/*.json
+app/user_state/users.json
 *.state.json
 *.cookies
 *.auth
 *.token
 
-# 错误与快照
+# 错误、快照、运行产物
 errors/
 snapshots/
 *.png
@@ -25,20 +33,16 @@ snapshots/
 *.jpeg
 *.gif
 *.bmp
-
-# 运行结果与日志
 reply_modal_results.json
 recent_replies.json
+test_results.json
 *.log
 server.log
-test_results.json
 
-# 依赖
+# 前端/Node
 node_modules/
 package-lock.json
 .pnpm-lock.yaml
-venv/
-.venv/
 
 # IDE & 编辑器
 .vscode/
@@ -52,13 +56,11 @@ venv/
 .env.local
 .env.*.local
 
-# OS
+# macOS / Windows
 .DS_Store
 Thumbs.db
 ._*
 
-# Playwright
+# Playwright / Turborepo
 .playwright-mcp/
-
-# 其他
 .turbo/
