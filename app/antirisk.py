@@ -11,7 +11,7 @@ import json
 import random
 from pathlib import Path
 
-from . import config
+from .core import config
 
 
 class SecondVerifyError(RuntimeError):
