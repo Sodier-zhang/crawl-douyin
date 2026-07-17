@@ -51,7 +51,7 @@ async def login_by_user_id_endpoint(
 @router.get(
     "/login_status",
     response_description="本地帐户可登录状态",
-    summary="查询本地帐户可登陆状态",
+    summary="查询本地帐户可登录状态",
     description="直接返回当前所有本地帐户的 user_id 和对应可登录状态（true/false）。",
 )
 async def login_status_endpoint():

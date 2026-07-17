@@ -1,5 +1,6 @@
 """状态相关服务。"""
 
+import json
 from datetime import datetime
 
 from ..core import config
@@ -34,10 +35,11 @@ def _list_local_user_ids() -> list[str]:
 
 async def _get_single_login_status(user_id: str) -> dict:
     login_state = runtime.get_login_state(user_id)
-    if state.pw is None:
+    state_file = config.get_user_state_file(user_id)
+    if not state_file.exists():
         return {
             "logged_in": False,
-            "reason": "浏览器未初始化",
+            "reason": "本地登录态文件不存在",
             "login_in_progress": login_state["in_progress"],
             "login_message": login_state["message"],
             "login_result": login_state["result"],
@@ -46,64 +48,67 @@ async def _get_single_login_status(user_id: str) -> dict:
             "page_url": None,
             "user_id": user_id,
         }
+
+    try:
+        payload = json.loads(state_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {
+            "logged_in": False,
+            "reason": "本地登录态文件无法解析",
+            "login_in_progress": login_state["in_progress"],
+            "login_message": login_state["message"],
+            "login_result": login_state["result"],
+            "login_started_at": login_state["started_at"],
+            "login_finished_at": login_state["finished_at"],
+            "page_url": None,
+            "user_id": user_id,
+        }
+
+    cookies = payload.get("cookies", []) if isinstance(payload, dict) else []
+    now = datetime.now().timestamp()
+    cookie_map = {}
+    for cookie in cookies:
+        name = cookie.get("name")
+        if name not in runtime.SESSION_COOKIES:
+            continue
+        value = cookie.get("value", "")
+        expires = cookie.get("expires", -1)
+        cookie_map[name] = {
+            "value": value[:12] + "…" if len(value) > 12 else value,
+            "expired": expires not in (-1, 0) and expires < now,
+        }
+
+    found = set(cookie_map.keys())
+    expired = {k for k, v in cookie_map.items() if v["expired"]}
+    valid = found - expired
+    logged_in = valid == runtime.SESSION_COOKIES
+    reason = None
+    missing = runtime.SESSION_COOKIES - found
+    if missing:
+        reason = f"缺少 cookie: {missing}"
+    elif expired:
+        reason = f"cookie 过期: {expired}"
 
     session = state.sessions.get(user_id)
-    if session is None or session.ctx is None or session.page is None or session.page.is_closed():
-        return {
-            "logged_in": False,
-            "reason": "当前用户没有活动中的浏览器会话",
-            "login_in_progress": login_state["in_progress"],
-            "login_message": login_state["message"],
-            "login_result": login_state["result"],
-            "login_started_at": login_state["started_at"],
-            "login_finished_at": login_state["finished_at"],
-            "page_url": None,
-            "user_id": user_id,
-        }
+    page_url = None
+    if session and session.page and not session.page.is_closed():
+        page_url = session.page.url
 
-    async with session.lock:
-        all_cookies = await session.ctx.cookies("https://www.douyin.com")
-        now = datetime.now().timestamp()
-        cookie_map = {
-            c["name"]: {
-                "value": c["value"][:12] + "…" if len(c.get("value", "")) > 12 else c.get("value", ""),
-                "expired": c.get("expires", -1) not in (-1, 0) and c.get("expires", 0) < now,
-            }
-            for c in all_cookies if c["name"] in runtime.SESSION_COOKIES
-        }
-        found = set(cookie_map.keys())
-        expired = {k for k, v in cookie_map.items() if v["expired"]}
-        valid = found - expired
-        login_panel_visible = False
-        if session.page:
-            el = await session.page.query_selector(config.SEL["login_panel"])
-            login_panel_visible = el is not None
-
-        logged_in = (valid == runtime.SESSION_COOKIES) and not login_panel_visible
-        reason = None
-        missing = runtime.SESSION_COOKIES - found
-        if missing:
-            reason = f"缺少 cookie: {missing}"
-        elif expired:
-            reason = f"cookie 过期: {expired}"
-        elif login_panel_visible:
-            reason = "页面检测到登录弹窗"
-
-        return {
-            "logged_in": logged_in,
-            "reason": reason,
-            "cookies": cookie_map,
-            "missing_cookies": list(missing),
-            "expired_cookies": list(expired),
-            "login_panel_visible": login_panel_visible,
-            "login_in_progress": login_state["in_progress"],
-            "login_result": login_state["result"],
-            "login_message": login_state["message"],
-            "login_started_at": login_state["started_at"],
-            "login_finished_at": login_state["finished_at"],
-            "page_url": session.page.url if session.page else None,
-            "user_id": user_id,
-        }
+    return {
+        "logged_in": logged_in,
+        "reason": reason,
+        "cookies": cookie_map,
+        "missing_cookies": list(missing),
+        "expired_cookies": list(expired),
+        "login_panel_visible": False,
+        "login_in_progress": login_state["in_progress"],
+        "login_result": login_state["result"],
+        "login_message": login_state["message"],
+        "login_started_at": login_state["started_at"],
+        "login_finished_at": login_state["finished_at"],
+        "page_url": page_url,
+        "user_id": user_id,
+    }
 
 
 async def get_status(user_id: str | None = None) -> dict:
