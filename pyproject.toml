@@ -1,0 +1,12 @@
+[project]
+name = "crawl-douyin-master"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.111",
+    "playwright>=1.45",
+    "pydantic>=2.0",
+    "uvicorn[standard]>=0.30",
+]
