@@ -14,7 +14,6 @@ from .antirisk import (
     detect_second_verify,
     human_click,
 )
-from .core.browser import state
 
 
 # ── 快照工具 ─────────────────────────────────────────────────────────────────
@@ -504,6 +503,8 @@ async def do_reply(page, comment_item, reply_text: str) -> None:
 # ── 顶层 API：一条龙回复 ─────────────────────────────────────────────────────
 
 async def reply_to_comment(
+    page,
+    session,
     video_id: str,
     comment_id: str,
     reply_text: str | None = None,
@@ -522,20 +523,20 @@ async def reply_to_comment(
     text = pick_reply_text(reply_text)
 
     # 每次操作前先清理可能残留的遮罩
-    await dismiss_login_dialog(state.page)
-    await dismiss_guide_mask(state.page)
-    if await detect_second_verify(state.page):
+    await dismiss_login_dialog(page)
+    await dismiss_guide_mask(page)
+    if await detect_second_verify(page):
         raise SecondVerifyError("操作前页面已存在二次验证")
 
     # 切视频（若 video_id 改变则重新打开评论区）
-    if state.current_video != video_id:
-        await open_comment_section(state.page, video_id=video_id, warmup=warmup)
-        state.current_video = video_id
+    if session.current_video != video_id:
+        await open_comment_section(page, video_id=video_id, warmup=warmup)
+        session.current_video = video_id
 
-    await pause_video_near_end(state.page)  # 等待视频结束
+    await pause_video_near_end(page)  # 等待视频结束
 
-    comment_item = await find_comment(state.page, comment_id)
-    await do_reply(state.page, comment_item, text)
+    comment_item = await find_comment(page, comment_id)
+    await do_reply(page, comment_item, text)
     elapsed = round(time.time() - t0, 2)
     return {
         "ok": True, "video_id": video_id, "comment_id": comment_id,

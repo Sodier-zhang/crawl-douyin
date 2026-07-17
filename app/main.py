@@ -15,7 +15,7 @@ app = FastAPI(
 - **抓取评论列表** (`POST /scrape`)：获取当前视频页可见评论 ID
 - **服务状态** (`GET /status`)：浏览器上下文、当前视频、本会话已回复数
 - **最近回复历史** (`GET /recent`)
-- **登录管理** (`POST /login` / `GET /login_status` / `POST /login/cancel`)
+- **登录管理** (`POST /login`)
 """,
     version="1.0.0",
     openapi_tags=[

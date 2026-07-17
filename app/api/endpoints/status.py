@@ -1,8 +1,8 @@
 """状态相关端点。"""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
-from ...services.status_service import get_login_status, get_recent, get_status
+from ...services.status_service import get_recent, get_status
 
 router = APIRouter(tags=["状态与诊断"])
 
@@ -13,8 +13,8 @@ router = APIRouter(tags=["状态与诊断"])
     summary="查询服务状态",
     description="返回浏览器上下文、当前视频、本会话已回复数、冷却状态。",
 )
-async def status():
-    return await get_status()
+async def status(user_id: str | None = Query(default=None)):
+    return await get_status(user_id)
 
 
 @router.get(
@@ -25,14 +25,3 @@ async def status():
 )
 async def recent():
     return get_recent()
-
-
-@router.get(
-    "/login_status",
-    response_description="登录流程状态",
-    summary="查询登录流程状态",
-    description="返回当前是否有登录任务在跑、上次登录结果、、是否处于冷却。",
-    tags=["登录管理"],
-)
-async def login_status_endpoint():
-    return await get_login_status()

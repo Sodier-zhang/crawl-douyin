@@ -16,8 +16,8 @@ async def lifespan(app: FastAPI):
     state_file = config.get_user_state_file(user_id)
     print(f"启动浏览器 headless={headless}, state_file={state_file}")
     await state.start(headless=headless)
-    await state.ensure_page()
-    print("浏览器就绪，server 启动")
+    await state.ensure_page(user_id)
+    print(f"默认用户 {user_id} 浏览器上下文就绪，server 启动")
     yield
     print("关闭浏览器...")
     await state.stop()

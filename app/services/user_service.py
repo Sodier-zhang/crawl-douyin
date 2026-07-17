@@ -23,25 +23,15 @@ def _serialize_user_file(path, current_user_id: str) -> dict:
 def list_users(app: FastAPI) -> dict:
     config.USER_STATE_DIR.mkdir(parents=True, exist_ok=True)
     current_user_id = getattr(app.state, "user_id", config.DEFAULT_USER_ID)
-    files = sorted(
-        p for p in config.USER_STATE_DIR.glob("*.json")
-        if p.name != config.USER_INDEX_FILE.name
-    )
+    state_file = config.get_user_state_file(current_user_id)
+    active_user = None
+    if state_file.exists():
+        active_user = _serialize_user_file(state_file, current_user_id)
     return {
         "ok": True,
         "current_user_id": current_user_id,
-        "users": [_serialize_user_file(path, current_user_id) for path in files],
-    }
-
-
-def get_user(app: FastAPI, user_id: str) -> dict:
-    state_file = config.get_user_state_file(user_id)
-    if not state_file.exists():
-        raise HTTPException(status_code=404, detail={"error": f"用户 {user_id} 不存在"})
-    current_user_id = getattr(app.state, "user_id", config.DEFAULT_USER_ID)
-    return {
-        "ok": True,
-        "user": _serialize_user_file(state_file, current_user_id),
+        "active_session_user_ids": state.active_user_ids(),
+        "user": active_user,
     }
 
 
@@ -53,22 +43,16 @@ async def switch_user(app: FastAPI, user_id: str) -> dict:
             detail={"error": f"用户 {user_id} 不存在，未找到 {state_file.name}"},
         )
 
-    async with state.lock:
+    session = state.get_session(user_id)
+    async with session.lock:
         app.state.user_id = user_id
         state.user_id = user_id
-        if state.ctx is not None:
-            try:
-                await state.ctx.close()
-            except Exception:
-                pass
-        state.ctx = None
-        state.page = None
-        state.current_video = None
-        await state.ensure_page()
+        await state.ensure_page(user_id)
 
     return {
         "ok": True,
         "msg": f"已切换到用户 {user_id}",
         "current_user_id": user_id,
         "state_file": str(state_file),
+        "active_session_user_ids": state.active_user_ids(),
     }

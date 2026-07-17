@@ -3,29 +3,19 @@
 from fastapi import APIRouter, Request
 
 from ...schemas.user import SwitchUserRequest
-from ...services.user_service import get_user, list_users, switch_user
+from ...services.user_service import list_users, switch_user
 
 router = APIRouter(tags=["抖音用户管理"])
 
 
 @router.get(
     "/users",
-    response_description="抖音用户列表",
-    summary="列出本地抖音用户",
-    description="读取 app/user_state 目录下的用户登录态文件，返回当前可用用户列表。",
+    response_description="当前活跃帐户",
+    summary="当前活跃帐户",
+    description="返回当前活跃帐户的信息。",
 )
 async def list_users_endpoint(request: Request):
     return list_users(request.app)
-
-
-@router.get(
-    "/users/{user_id}",
-    response_description="单个抖音用户信息",
-    summary="查看单个抖音用户",
-    description="根据 user_id 查看该用户对应的本地登录态文件信息。",
-)
-async def get_user_endpoint(user_id: str, request: Request):
-    return get_user(request.app, user_id)
 
 
 @router.post(
