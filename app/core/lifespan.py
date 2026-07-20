@@ -10,6 +10,7 @@ from .browser import state
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    config.ensure_runtime_dirs()
     headless = getattr(app.state, "headless", False)
     user_id = getattr(app.state, "user_id", config.DEFAULT_USER_ID)
     state.user_id = user_id
